@@ -185,3 +185,34 @@ test('existing notes with body text are returned after content migration', async
     await t.close();
   }
 });
+test('duplicate enquiry submission does not create another lead or send another email', async () => {
+  const t = await startTestServer();
+
+  try {
+    const payload = {
+      name: 'Duplicate Test',
+      email: 'duplicate@mail.example',
+      message: 'Testing duplicate submission',
+      submission_id: 'submission-123',
+    };
+
+    const first = await t.request('/api/leads', {
+      method: 'POST',
+      body: payload,
+    });
+
+    const second = await t.request('/api/leads', {
+      method: 'POST',
+      body: payload,
+    });
+
+    assert.equal(first.status, 201);
+    assert.equal(second.status, 201);
+
+    assert.equal(second.body.id, first.body.id);
+    assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM leads').get().n, 1);
+    assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM outbox').get().n, 1);
+  } finally {
+    await t.close();
+  }
+});

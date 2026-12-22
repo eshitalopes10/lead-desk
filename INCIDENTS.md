@@ -85,3 +85,20 @@ Added tests verifying that the leads list includes correct owner names and notes
 **Migration safety:** The already-applied migration `003_notes_content.sql` was not modified.
 
 **Verification:** `npm test` — 10 tests passed, 0 failed.
+
+## Bug #6 — Duplicate enquiry submissions created multiple leads and emails
+
+**Issue:** Submitting the same enquiry multiple times with the same `submission_id` created duplicate lead records and sent multiple thank-you emails.
+
+**Investigation:** The enquiry endpoint processed repeated submissions as new enquiries. The `submission_id` column did not enforce uniqueness, allowing duplicate records to be inserted.
+
+**Root Cause:** The endpoint lacked idempotency handling, and the database had no unique constraint on non-null submission identifiers.
+
+**Regression Test:** Added a test in `test/leads.test.js` that submits the same enquiry payload twice using the same `submission_id`. The test verifies that both requests return the same lead ID, only one lead record is created, and only one thank-you email is added to the outbox. The test failed before the fix because two lead records were created.
+
+**Fix:** Added migration `005_unique_lead_submission_id.sql`, which creates a partial unique index on `leads(submission_id)` for non-null values. Updated the enquiry endpoint to handle duplicate submission IDs by returning the existing lead and skipping the duplicate thank-you email.
+
+**Verification:**
+- Regression test passed after the fix.
+- `npm test` — 11 tests passed, 0 failed.
+- Confirmed that duplicate submissions create only one lead and one outbox email.
