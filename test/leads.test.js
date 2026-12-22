@@ -152,3 +152,36 @@ test('sales manager cannot list accounts leads', async () => {
     await t.close();
   }
 });
+
+test('existing notes with body text are returned after content migration', async () => {
+  const t = await startTestServer();
+
+  try {
+    addUser(t.db, { id: 1, role: 'admin', team: 'sales' });
+
+    const leadRes = await t.request('/api/leads', {
+      method: 'POST',
+      body: {
+        name: 'Migration Test Lead',
+        email: 'migration@mail.example',
+        message: 'Test enquiry',
+        team: 'sales'
+      }
+    });
+
+    const leadId = leadRes.body.id;
+
+    t.db.prepare(`
+      INSERT INTO notes (lead_id, author_id, body, content)
+      VALUES (?, ?, ?, NULL)
+    `).run(leadId, 1, 'Existing note text');
+
+    const res = await t.request(`/api/leads/${leadId}`, { userId: 1 });
+
+    assert.equal(res.status, 200);
+    assert.equal(res.body.notes.length, 1);
+    assert.equal(res.body.notes[0].text, 'Existing note text');
+  } finally {
+    await t.close();
+  }
+});

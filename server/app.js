@@ -9,9 +9,7 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
   const app = express();
   app.use(express.json());
 
-  // Counter for the dashboard. Reset when the day changes.
-  let leadsToday = 0;
-  let counterDay = clock().toDateString();
+
 
   function currentUser(req) {
     const id = Number(req.get('x-user-id'));
@@ -50,32 +48,54 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
       .prepare('INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)')
       .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submission_id ?? null);
 
-    if (clock().toDateString() !== counterDay) {
-      counterDay = clock().toDateString();
-      leadsToday = 0;
-    }
-    leadsToday += 1;
+   
 
     res.status(201).json({ id: Number(result.lastInsertRowid) });
   });
 
   app.get('/api/stats', (req, res) => {
-    res.json({ leadsToday });
-  });
+  const now = clock();
+  const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+  const ymd = new Date(now.getTime() + IST_OFFSET_MS)
+    .toISOString()
+    .slice(0, 10);
+
+  const nextDay = new Date(`${ymd}T00:00:00.000Z`);
+  nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+
+  const nextYmd = nextDay.toISOString().slice(0, 10);
+
+  const start = new Date(`${ymd}T00:00:00+05:30`).toISOString();
+  const end = new Date(`${nextYmd}T00:00:00+05:30`).toISOString();
+
+  const { count } = db
+    .prepare('SELECT COUNT(*) AS count FROM leads WHERE created_at >= ? AND created_at < ?')
+    .get(start, end);
+
+  res.json({ leadsToday: count });
+});
 
   app.get('/api/leads', requireUser, (req, res) => {
     const scope = leadScope(req.user);
-    const leads = db
-      .prepare(`SELECT * FROM leads WHERE ${scope.where} ORDER BY created_at DESC`)
-      .all(...scope.params);
+    const rows = db
+  .prepare(`
+    SELECT
+      leads.*,
+      users.name AS owner_name,
+      (
+        SELECT COUNT(*)
+        FROM notes
+        WHERE notes.lead_id = leads.id
+      ) AS notes_count
+    FROM leads
+    LEFT JOIN users ON users.id = leads.owner_id
+    WHERE ${scope.where}
+    ORDER BY leads.created_at DESC
+  `)
+  .all(...scope.params);
 
-    const rows = leads.map((lead) => {
-      const owner = lead.owner_id ? db.prepare('SELECT name FROM users WHERE id = ?').get(lead.owner_id) : null;
-      const { count } = db.prepare('SELECT COUNT(*) AS count FROM notes WHERE lead_id = ?').get(lead.id);
-      return { ...lead, owner_name: owner?.name ?? null, notes_count: count };
-    });
-
-    res.json(rows);
+res.json(rows);
   });
 
   app.get('/api/leads/:id', requireUser, (req, res) => {
@@ -84,7 +104,7 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
 
     const notes = db
       .prepare(
-        `SELECT notes.id, notes.content AS text, notes.created_at, users.name AS author
+        `SELECT notes.id, COALESCE(notes.content, notes.body) AS text, notes.created_at, users.name AS author
          FROM notes JOIN users ON users.id = notes.author_id
          WHERE notes.lead_id = ? ORDER BY notes.created_at`,
       )

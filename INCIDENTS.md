@@ -71,3 +71,17 @@ Added tests verifying that the leads list includes correct owner names and notes
 **Fix:** Updated `leadScope()` so admins retain unrestricted access, while managers are filtered by their assigned team using `leads.team = ?`.
 
 **Verification:** `npm test` — 9 tests passed, 0 failed.
+
+## Bug #5 — Existing notes appeared empty after content migration
+
+**Issue:** Historical notes appeared empty in the lead details API after the notes content migration.
+
+**Root cause:** Migration `003_notes_content.sql` added a `content` column but used `WHERE content IS NOT NULL` while copying data from `body`. Existing rows had a NULL content value, so their note text was not copied.
+
+**Regression test:** Added a test that inserts a historical note with text in `body` and NULL in `content`, then verifies that the lead details API returns the original note text. The test failed before the fix because the API returned NULL.
+
+**Fix:** Updated the GET `/api/leads/:id` query to use `COALESCE(notes.content, notes.body) AS text`, falling back to the legacy body column when content is empty.
+
+**Migration safety:** The already-applied migration `003_notes_content.sql` was not modified.
+
+**Verification:** `npm test` — 10 tests passed, 0 failed.
